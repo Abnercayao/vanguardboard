@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VanguardBoard · Tablero de ocupación de la cabina de juegos (VanguardIA)</title>
+<meta name="claude:search" content="VanguardBoard es un tablero web para una cabina de juegos: se carga un CSV de sesiones de alquiler de PCs y se obtienen ingresos, ocupación por hora, horas pico y valle y recomendaciones. Tiene tarjetas de indicadores, un gráfico de barras por hora y tablas. Datos ficticios, proyecto académico.">
+<style>
+:root{--azul:#1f4e79;--gris:#f3f5f8;--borde:#d6dbe3;--texto:#1d2733;--pico:#c0392b;--valle:#2e86c1;--normal:#7f8c8d}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--texto);background:var(--gris)}
+header{background:var(--azul);color:#fff;padding:20px 24px}
+header h1{margin:0 0 6px;font-size:26px}
+header p{margin:0;max-width:820px;opacity:.95}
+main{max-width:980px;margin:0 auto;padding:16px}
+.panel{background:#fff;border:1px solid var(--borde);border-radius:10px;padding:16px 18px;margin-bottom:16px}
+.panel h2{margin-top:0;font-size:19px;color:var(--azul)}
+.oculto{display:none}
+.fila{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+textarea{width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px;border:1px solid var(--borde);border-radius:6px;padding:8px}
+button,.boton{background:var(--azul);color:#fff;border:0;border-radius:6px;padding:9px 16px;font-size:14px;cursor:pointer;display:inline-block}
+.secundario{background:#e7edf5;color:var(--azul)}
+.config label{font-size:14px}
+.config input{width:64px;margin-left:4px;padding:4px}
+#mensaje{margin-top:10px;font-size:14px}
+.ok{color:#1e7e34}.error{color:#b02a37;font-weight:600}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:10px}
+.kpi{background:var(--gris);border-radius:8px;padding:10px 12px}
+.kpi .v{font-size:22px;font-weight:700;color:var(--azul)}
+.kpi .e{font-size:13px;opacity:.8}
+canvas{width:100%;height:auto;border:1px solid var(--borde);border-radius:6px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border-bottom:1px solid var(--borde);padding:6px 8px;text-align:left}
+th{background:var(--gris)}
+footer{text-align:center;font-size:12px;opacity:.7;padding:16px}
+.leyenda{font-size:13px}.leyenda .pico{color:var(--pico)}.leyenda .valle{color:var(--valle)}.leyenda .normal{color:var(--normal)}
+#recs li{margin-bottom:6px}#recs li.pico{border-left:4px solid var(--pico);padding-left:8px;list-style:none}#recs li.valle{border-left:4px solid var(--valle);padding-left:8px;list-style:none}#recs li.normal{list-style:none}
+pre{background:var(--gris);padding:8px;border-radius:6px;font-size:12px;overflow-x:auto;max-height:220px}
+</style>
+</head>
+<body>
+<header>
+  <h1>VanguardBoard</h1>
+  <p>Tablero de ocupación e ingresos de Vanguard, una cabina de juegos (proyecto VanguardIA). Carga un CSV de sesiones de alquiler, pulsa <b>Analizar</b> y revisa los resultados. Datos 100 % ficticios.</p>
+</header>
+<main>
+  <section class="panel" id="entrada">
+    <h2>1. Datos de entrada</h2>
+    <div class="fila">
+      <label class="boton secundario">Subir CSV <input type="file" id="archivo" accept=".csv,text/csv" hidden></label>
+      <button class="secundario" id="btnEjemplo">Cargar ejemplo</button>
+      <button class="secundario" id="btnErrores">Cargar ejemplo con errores</button>
+      <button class="secundario" id="btnLimpiar">Limpiar</button>
+    </div>
+    <textarea id="csv" rows="7" placeholder="fecha,pc,cliente,hora_inicio,hora_fin,tarifa_hora,extras&#10;2026-11-02,PC01,NeoFox,17:00,19:00,3.00,2"></textarea>
+    <div class="fila config">
+      <label>N.º de PCs <input type="number" id="numPCs" value="10" min="1" max="99"></label>
+      <label>Abre (h) <input type="number" id="apertura" value="10" min="0" max="23"></label>
+      <label>Cierra (h) <input type="number" id="cierre" value="24" min="1" max="24"></label>
+      <label>Pico ≥ <input type="number" id="umbralPico" value="70" min="1" max="100"> %</label>
+      <label>Valle ≤ <input type="number" id="umbralValle" value="30" min="0" max="99"> %</label>
+    </div>
+    <button id="btnAnalizar">Analizar</button>
+    <div id="mensaje" role="status"></div>
+  </section>
+
+  <section class="panel oculto" id="resultados">
+    <h2>2. Resultados</h2>
+    <div class="kpis" id="kpis"></div>
+    <h3>Ocupación por hora del día</h3>
+    <canvas id="grafico" width="900" height="260"></canvas>
+    <p class="leyenda"><span class="pico">■ pico</span> <span class="normal">■ normal</span> <span class="valle">■ valle</span></p>
+    <h3>Recomendaciones</h3>
+    <ul id="recs"></ul>
+    <button class="secundario" id="btnDescargar">Descargar resumen por hora (CSV)</button>
+    <pre id="resumenCSV" class="oculto"></pre>
+    <h3>Ingresos por PC</h3>
+    <table id="tablaPC"><thead><tr><th>PC</th><th>Sesiones</th><th>Horas</th><th>Ingresos (S/)</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section class="panel oculto" id="errores">
+    <h2>Filas descartadas</h2>
+    <p>Estas filas no se usaron en el cálculo. Corrígelas en el CSV y vuelve a analizar.</p>
+    <table id="tablaErr"><thead><tr><th>Línea</th><th>Motivo</th></tr></thead><tbody></tbody></table>
+  </section>
+</main>
+<footer>Proyecto académico · Maestría en IA para la Administración (UNMSM) · Curso Agentes Inteligentes para la Gestión · Datos ficticios</footer>
+<script>
+window.VANGUARD_EJEMPLO = "fecha,pc,cliente,hora_inicio,hora_fin,tarifa_hora,extras\n2026-11-02,PC01,PandaPro,13:00,15:00,2.50,0\n2026-11-02,PC01,Ikari,17:00,18:00,3.00,2\n2026-11-02,PC01,Ikari,18:00,19:00,3.00,3.5\n2026-11-02,PC01,Raptor9,19:00,21:00,3.00,0\n2026-11-02,PC01,Kraken07,23:00,24:00,3.00,2\n2026-11-02,PC02,Ikari,11:00,12:00,2.50,0\n2026-11-02,PC02,Nova21,13:00,14:00,2.50,3.5\n2026-11-02,PC02,ShadowKai,14:00,16:00,2.50,5\n2026-11-02,PC02,LunaPixel,16:00,18:00,2.50,5\n2026-11-02,PC02,Turbo,18:00,20:00,3.00,0\n2026-11-02,PC02,Sombra88,20:00,22:00,3.00,0\n2026-11-02,PC03,Kira,18:00,19:00,3.00,0\n2026-11-02,PC03,Turbo,19:00,20:00,3.00,0\n2026-11-02,PC03,Draco,20:00,23:00,3.00,0\n2026-11-02,PC04,Kraken07,18:00,21:00,3.00,0\n2026-11-02,PC04,Sombra88,22:00,24:00,3.00,5\n2026-11-02,PC05,Nova21,13:00,15:00,2.50,0\n2026-11-02,PC05,Raptor9,17:00,18:00,3.00,0\n2026-11-02,PC05,Nova21,18:00,20:00,3.00,0\n2026-11-02,PC05,TitanX,20:00,22:00,3.00,0\n2026-11-02,PC06,Raptor9,15:00,16:00,2.50,0\n2026-11-02,PC06,MikuGG,17:00,19:00,3.00,0\n2026-11-02,PC06,Draco,19:00,20:00,3.00,2\n2026-11-02,PC06,TitanX,20:00,22:00,3.00,0\n2026-11-02,PC07,Vortex,12:00,15:00,2.50,3.5\n2026-11-02,PC07,Vortex,16:00,18:00,2.50,5\n2026-11-02,PC07,Sombra88,18:00,19:00,3.00,0\n2026-11-02,PC07,Kraken07,19:00,20:00,3.00,3.5\n2026-11-02,PC07,Draco,20:00,22:00,3.00,0\n2026-11-02,PC07,NeoFox,22:00,23:00,3.00,3.5\n2026-11-02,PC07,Vortex,23:00,24:00,3.00,3.5\n2026-11-02,PC08,Turbo,14:00,16:00,2.50,2\n2026-11-02,PC08,Ghosty,17:00,18:00,3.00,5\n2026-11-02,PC08,Nova21,18:00,20:00,3.00,5\n2026-11-02,PC08,PandaPro,20:00,21:00,3.00,3.5\n2026-11-02,PC08,Kira,21:00,23:00,3.00,0\n2026-11-02,PC09,Ghosty,16:00,18:00,2.50,3.5\n2026-11-02,PC09,Raptor9,18:00,20:00,3.00,0\n2026-11-02,PC09,PandaPro,22:00,24:00,3.00,2\n2026-11-02,PC10,Sombra88,14:00,16:00,2.50,0\n2026-11-02,PC10,Raptor9,18:00,19:00,3.00,0\n2026-11-02,PC10,Ghosty,19:00,21:00,3.00,0\n2026-11-02,PC10,NeoFox,21:00,23:00,3.00,3.5\n2026-11-03,PC01,Vortex,12:00,15:00,2.50,0\n2026-11-03,PC01,Ghosty,17:00,18:00,3.00,2\n2026-11-03,PC01,Sombra88,18:00,21:00,3.00,2\n2026-11-03,PC01,Nova21,21:00,22:00,3.00,5\n2026-11-03,PC01,TitanX,22:00,23:00,3.00,0\n2026-11-03,PC02,NeoFox,16:00,18:00,2.50,0\n2026-11-03,PC02,ZeroByte,18:00,21:00,3.00,5\n2026-11-03,PC02,ShadowKai,21:00,22:00,3.00,2\n2026-11-03,PC03,Sombra88,16:00,19:00,2.50,0\n2026-11-03,PC03,Kira,19:00,21:00,3.00,2\n2026-11-03,PC03,Kira,21:00,22:00,3.00,3.5\n2026-11-03,PC03,Yaku,22:00,24:00,3.00,0\n2026-11-03,PC04,TitanX,10:00,11:00,2.50,0\n2026-11-03,PC04,Raptor9,18:00,20:00,3.00,0\n2026-11-03,PC04,Kira,20:00,21:00,3.00,0\n2026-11-03,PC04,Sombra88,21:00,22:00,3.00,0\n2026-11-03,PC04,Kira,22:00,24:00,3.00,3.5\n2026-11-03,PC05,Draco,15:00,17:00,2.50,0\n2026-11-03,PC05,Ikari,18:00,20:00,3.00,0\n2026-11-03,PC05,LunaPixel,20:00,22:00,3.00,0\n2026-11-03,PC06,Sombra88,16:00,17:00,2.50,0\n2026-11-03,PC06,Turbo,17:00,18:00,3.00,2\n2026-11-03,PC06,Nova21,18:00,21:00,3.00,0\n2026-11-03,PC07,Ghosty,12:00,13:00,2.50,0\n2026-11-03,PC07,Yaku,15:00,16:00,2.50,3.5\n2026-11-03,PC07,Raptor9,16:00,17:00,2.50,0\n2026-11-03,PC07,Kraken07,18:00,19:00,3.00,0\n2026-11-03,PC07,MikuGG,20:00,21:00,3.00,2\n2026-11-03,PC07,Pumita,21:00,23:00,3.00,3.5\n2026-11-03,PC08,LunaPixel,15:00,16:00,2.50,5\n2026-11-03,PC08,MikuGG,17:00,18:00,3.00,0\n2026-11-03,PC08,Ikari,19:00,20:00,3.00,3.5\n2026-11-03,PC08,Kira,21:00,22:00,3.00,0\n2026-11-03,PC09,Nova21,16:00,18:00,2.50,3.5\n2026-11-03,PC09,Kraken07,18:00,19:00,3.00,0\n2026-11-03,PC09,Draco,19:00,22:00,3.00,3.5\n2026-11-03,PC10,Ghosty,18:00,19:00,3.00,0\n2026-11-03,PC10,TitanX,19:00,22:00,3.00,5\n2026-11-04,PC01,Ikari,12:00,15:00,2.50,0\n2026-11-04,PC01,Vortex,15:00,16:00,2.50,5\n2026-11-04,PC01,BlazeR,18:00,19:00,3.00,5\n2026-11-04,PC01,MikuGG,19:00,20:00,3.00,0\n2026-11-04,PC01,Ghosty,20:00,21:00,3.00,0\n2026-11-04,PC02,Turbo,13:00,15:00,2.50,0\n2026-11-04,PC02,Raptor9,15:00,18:00,2.50,0\n2026-11-04,PC02,MikuGG,18:00,19:00,3.00,0\n2026-11-04,PC02,Vortex,20:00,22:00,3.00,0\n2026-11-04,PC02,Raptor9,22:00,23:00,3.00,5\n2026-11-04,PC02,Yaku,23:00,24:00,3.00,0\n2026-11-04,PC03,TitanX,13:00,16:00,2.50,3.5\n2026-11-04,PC03,Ikari,16:00,19:00,2.50,3.5\n2026-11-04,PC03,Kira,19:00,21:00,3.00,0\n2026-11-04,PC04,Raptor9,10:00,13:00,2.50,3.5\n2026-11-04,PC04,PandaPro,13:00,14:00,2.50,0\n2026-11-04,PC04,Draco,17:00,18:00,3.00,5\n2026-11-04,PC04,NeoFox,18:00,20:00,3.00,0\n2026-11-04,PC04,Kira,20:00,21:00,3.00,5\n2026-11-04,PC04,Turbo,22:00,24:00,3.00,0\n2026-11-04,PC05,Sombra88,14:00,17:00,2.50,5\n2026-11-04,PC05,Turbo,17:00,19:00,3.00,0\n2026-11-04,PC05,ShadowKai,20:00,21:00,3.00,3.5\n2026-11-04,PC05,MikuGG,21:00,22:00,3.00,0\n2026-11-04,PC06,Turbo,15:00,16:00,2.50,5\n2026-11-04,PC06,Sombra88,16:00,18:00,2.50,0\n2026-11-04,PC06,ShadowKai,18:00,19:00,3.00,3.5\n2026-11-04,PC06,NeoFox,19:00,20:00,3.00,2\n2026-11-04,PC06,Sombra88,20:00,21:00,3.00,3.5\n2026-11-04,PC07,MikuGG,12:00,15:00,2.50,3.5\n2026-11-04,PC07,MikuGG,16:00,19:00,2.50,3.5\n2026-11-04,PC07,NeoFox,21:00,23:00,3.00,2\n2026-11-04,PC07,Sombra88,23:00,24:00,3.00,5\n2026-11-04,PC08,Ghosty,14:00,15:00,2.50,0\n2026-11-04,PC08,NeoFox,17:00,18:00,3.00,5\n2026-11-04,PC08,Vortex,19:00,20:00,3.00,0\n2026-11-04,PC08,PandaPro,20:00,22:00,3.00,0\n2026-11-04,PC09,TitanX,12:00,15:00,2.50,0\n2026-11-04,PC09,Kira,15:00,16:00,2.50,2\n2026-11-04,PC09,NeoFox,16:00,17:00,2.50,2\n2026-11-04,PC09,ShadowKai,18:00,20:00,3.00,3.5\n2026-11-04,PC09,Sombra88,21:00,24:00,3.00,2\n2026-11-04,PC10,BlazeR,16:00,18:00,2.50,0\n2026-11-04,PC10,MikuGG,18:00,21:00,3.00,5\n2026-11-04,PC10,Turbo,21:00,22:00,3.00,0\n2026-11-05,PC01,Ikari,15:00,16:00,2.50,2\n2026-11-05,PC01,LunaPixel,16:00,17:00,2.50,0\n2026-11-05,PC01,Ghosty,17:00,19:00,3.00,0\n2026-11-05,PC01,ShadowKai,19:00,20:00,3.00,3.5\n2026-11-05,PC02,PandaPro,13:00,14:00,2.50,3.5\n2026-11-05,PC02,ShadowKai,14:00,16:00,2.50,3.5\n2026-11-05,PC02,Vortex,16:00,17:00,2.50,2\n2026-11-05,PC02,TitanX,18:00,19:00,3.00,0\n2026-11-05,PC02,Pumita,19:00,22:00,3.00,2\n2026-11-05,PC02,Sombra88,23:00,24:00,3.00,2\n2026-11-05,PC03,NeoFox,19:00,21:00,3.00,0\n2026-11-05,PC03,BlazeR,22:00,23:00,3.00,5\n2026-11-05,PC04,Pumita,14:00,15:00,2.50,3.5\n2026-11-05,PC04,Yaku,15:00,16:00,2.50,0\n2026-11-05,PC04,Sombra88,16:00,18:00,2.50,0\n2026-11-05,PC04,Raptor9,18:00,19:00,3.00,5\n2026-11-05,PC04,Raptor9,19:00,20:00,3.00,3.5\n2026-11-05,PC04,BlazeR,20:00,22:00,3.00,5\n2026-11-05,PC04,Ikari,22:00,23:00,3.00,2\n2026-11-05,PC04,Ikari,23:00,24:00,3.00,5\n2026-11-05,PC05,Ikari,12:00,13:00,2.50,5\n2026-11-05,PC05,Kira,15:00,16:00,2.50,5\n2026-11-05,PC05,BlazeR,16:00,18:00,2.50,0\n2026-11-05,PC05,MikuGG,19:00,21:00,3.00,0\n2026-11-05,PC05,Yaku,22:00,24:00,3.00,2\n2026-11-05,PC06,ShadowKai,15:00,17:00,2.50,0\n2026-11-05,PC06,Ikari,17:00,19:00,3.00,0\n2026-11-05,PC06,Vortex,19:00,20:00,3.00,0\n2026-11-05,PC06,ZeroByte,20:00,23:00,3.00,0\n2026-11-05,PC07,Vortex,15:00,18:00,2.50,5\n2026-11-05,PC07,LunaPixel,20:00,21:00,3.00,0\n2026-11-05,PC07,ZeroByte,21:00,22:00,3.00,2\n2026-11-05,PC08,ShadowKai,14:00,17:00,2.50,2\n2026-11-05,PC08,Ghosty,17:00,19:00,3.00,0\n2026-11-05,PC08,Ikari,19:00,21:00,3.00,0\n2026-11-05,PC08,Kraken07,21:00,24:00,3.00,2\n2026-11-05,PC09,LunaPixel,13:00,14:00,2.50,5\n2026-11-05,PC09,Yaku,15:00,16:00,2.50,0\n2026-11-05,PC09,Ghosty,16:00,19:00,2.50,5\n2026-11-05,PC09,LunaPixel,20:00,23:00,3.00,3.5\n2026-11-05,PC09,Turbo,23:00,24:00,3.00,0\n2026-11-05,PC10,NeoFox,16:00,18:00,2.50,0\n2026-11-05,PC10,Yaku,19:00,22:00,3.00,0\n2026-11-05,PC10,PandaPro,22:00,23:00,3.00,2\n2026-11-06,PC01,ZeroByte,17:00,18:00,3.00,2\n2026-11-06,PC01,ZeroByte,19:00,20:00,3.00,0\n2026-11-06,PC01,Nova21,20:00,23:00,3.00,2\n2026-11-06,PC02,MikuGG,16:00,17:00,2.50,0\n2026-11-06,PC02,MikuGG,17:00,18:00,3.00,0\n2026-11-06,PC02,Raptor9,18:00,19:00,3.00,0\n2026-11-06,PC02,ShadowKai,19:00,20:00,3.00,3.5\n2026-11-06,PC02,Raptor9,20:00,22:00,3.00,0\n2026-11-06,PC03,Sombra88,13:00,15:00,2.50,0\n2026-11-06,PC03,ZeroByte,16:00,17:00,2.50,0\n2026-11-06,PC03,ShadowKai,17:00,19:00,3.00,3.5\n2026-11-06,PC03,Yaku,20:00,21:00,3.00,2\n2026-11-06,PC03,ZeroByte,21:00,24:00,3.00,0\n2026-11-06,PC04,Kraken07,13:00,14:00,2.50,0\n2026-11-06,PC04,Yaku,14:00,15:00,2.50,0\n2026-11-06,PC04,Yaku,19:00,20:00,3.00,0\n2026-11-06,PC04,Turbo,20:00,21:00,3.00,0\n2026-11-06,PC04,ZeroByte,21:00,22:00,3.00,2\n2026-11-06,PC05,Pumita,17:00,18:00,3.00,0\n2026-11-06,PC05,ShadowKai,19:00,20:00,3.00,0\n2026-11-06,PC05,NeoFox,20:00,22:00,3.00,0\n2026-11-06,PC05,Vortex,23:00,24:00,3.00,0\n2026-11-06,PC06,TitanX,13:00,14:00,2.50,3.5\n2026-11-06,PC06,Kira,16:00,18:00,2.50,0\n2026-11-06,PC06,Nova21,18:00,19:00,3.00,0\n2026-11-06,PC06,Vortex,19:00,20:00,3.00,0\n2026-11-06,PC06,TitanX,20:00,21:00,3.00,0\n2026-11-06,PC06,Kraken07,22:00,24:00,3.00,0\n2026-11-06,PC07,Nova21,12:00,15:00,2.50,3.5\n2026-11-06,PC07,Nova21,18:00,19:00,3.00,2\n2026-11-06,PC07,Kira,19:00,20:00,3.00,2\n2026-11-06,PC07,TitanX,20:00,21:00,3.00,0\n2026-11-06,PC07,Kraken07,21:00,24:00,3.00,0\n2026-11-06,PC08,Raptor9,19:00,20:00,3.00,3.5\n2026-11-06,PC08,Sombra88,20:00,23:00,3.00,0\n2026-11-06,PC09,Raptor9,11:00,13:00,2.50,2\n2026-11-06,PC09,PandaPro,18:00,19:00,3.00,0\n2026-11-06,PC09,Kira,19:00,20:00,3.00,2\n2026-11-06,PC09,TitanX,20:00,21:00,3.00,0\n2026-11-06,PC09,Kira,21:00,24:00,3.00,0\n2026-11-06,PC10,ZeroByte,15:00,16:00,2.50,3.5\n2026-11-06,PC10,Nova21,16:00,18:00,2.50,0\n2026-11-06,PC10,LunaPixel,18:00,21:00,3.00,0\n2026-11-07,PC01,Pumita,14:00,16:00,2.50,0\n2026-11-07,PC01,Ghosty,16:00,18:00,2.50,0\n2026-11-07,PC01,Vortex,18:00,19:00,3.00,0\n2026-11-07,PC01,Ghosty,19:00,20:00,3.00,5\n2026-11-07,PC01,Kira,21:00,22:00,3.00,0\n2026-11-07,PC01,Draco,22:00,23:00,3.00,2\n2026-11-07,PC02,Pumita,16:00,18:00,2.50,0\n2026-11-07,PC02,Sombra88,18:00,19:00,3.00,0\n2026-11-07,PC02,Kraken07,19:00,21:00,3.00,5\n2026-11-07,PC02,BlazeR,21:00,23:00,3.00,0\n2026-11-07,PC03,TitanX,14:00,15:00,2.50,0\n2026-11-07,PC03,Ikari,15:00,18:00,2.50,2\n2026-11-07,PC03,Turbo,18:00,19:00,3.00,0\n2026-11-07,PC03,NeoFox,19:00,22:00,3.00,0\n2026-11-07,PC03,BlazeR,22:00,24:00,3.00,0\n2026-11-07,PC04,Nova21,15:00,17:00,2.50,2\n2026-11-07,PC04,TitanX,17:00,18:00,3.00,5\n2026-11-07,PC04,TitanX,18:00,19:00,3.00,5\n2026-11-07,PC04,Kraken07,21:00,22:00,3.00,0\n2026-11-07,PC05,Kraken07,15:00,16:00,2.50,0\n2026-11-07,PC05,Kraken07,17:00,18:00,3.00,0\n2026-11-07,PC05,ShadowKai,19:00,21:00,3.00,3.5\n2026-11-07,PC05,Yaku,21:00,22:00,3.00,3.5\n2026-11-07,PC06,Turbo,13:00,16:00,2.50,0\n2026-11-07,PC06,Sombra88,17:00,19:00,3.00,5\n2026-11-07,PC06,Nova21,19:00,22:00,3.00,2\n2026-11-07,PC06,Raptor9,22:00,23:00,3.00,0\n2026-11-07,PC07,Draco,14:00,15:00,2.50,0\n2026-11-07,PC07,Kira,19:00,20:00,3.00,0\n2026-11-07,PC07,ShadowKai,20:00,21:00,3.00,0\n2026-11-07,PC08,NeoFox,18:00,20:00,3.00,5\n2026-11-07,PC08,Pumita,21:00,24:00,3.00,0\n2026-11-07,PC09,ZeroByte,15:00,16:00,2.50,0\n2026-11-07,PC09,TitanX,16:00,17:00,2.50,0\n2026-11-07,PC09,Kraken07,18:00,19:00,3.00,5\n2026-11-07,PC09,LunaPixel,19:00,22:00,3.00,0\n2026-11-07,PC10,ShadowKai,17:00,18:00,3.00,0\n2026-11-07,PC10,LunaPixel,18:00,19:00,3.00,5\n2026-11-07,PC10,ZeroByte,20:00,21:00,3.00,2\n2026-11-07,PC10,BlazeR,21:00,24:00,3.00,0\n2026-11-08,PC01,Kraken07,12:00,13:00,2.50,0\n2026-11-08,PC01,Turbo,15:00,17:00,2.50,3.5\n2026-11-08,PC01,NeoFox,18:00,19:00,3.00,2\n2026-11-08,PC01,Turbo,19:00,20:00,3.00,0\n2026-11-08,PC01,ShadowKai,20:00,22:00,3.00,3.5\n2026-11-08,PC02,ZeroByte,16:00,17:00,2.50,2\n2026-11-08,PC02,Pumita,17:00,18:00,3.00,2\n2026-11-08,PC02,Pumita,18:00,20:00,3.00,0\n2026-11-08,PC02,Raptor9,21:00,22:00,3.00,5\n2026-11-08,PC02,Turbo,23:00,24:00,3.00,0\n2026-11-08,PC03,Ikari,16:00,19:00,2.50,0\n2026-11-08,PC03,MikuGG,20:00,21:00,3.00,0\n2026-11-08,PC03,Nova21,21:00,23:00,3.00,3.5\n2026-11-08,PC04,TitanX,17:00,18:00,3.00,3.5\n2026-11-08,PC04,Ghosty,19:00,21:00,3.00,5\n2026-11-08,PC04,MikuGG,21:00,23:00,3.00,5\n2026-11-08,PC05,Yaku,14:00,15:00,2.50,5\n2026-11-08,PC05,Ghosty,15:00,16:00,2.50,0\n2026-11-08,PC05,ShadowKai,17:00,18:00,3.00,0\n2026-11-08,PC05,Nova21,18:00,21:00,3.00,0\n2026-11-08,PC05,TitanX,22:00,24:00,3.00,0\n2026-11-08,PC06,Sombra88,15:00,16:00,2.50,2\n2026-11-08,PC06,Raptor9,16:00,18:00,2.50,2\n2026-11-08,PC06,Sombra88,18:00,21:00,3.00,0\n2026-11-08,PC06,Vortex,21:00,22:00,3.00,3.5\n2026-11-08,PC06,Pumita,22:00,23:00,3.00,2\n2026-11-08,PC07,ZeroByte,17:00,18:00,3.00,5\n2026-11-08,PC07,ZeroByte,18:00,19:00,3.00,0\n2026-11-08,PC07,Nova21,20:00,22:00,3.00,5\n2026-11-08,PC07,Sombra88,22:00,24:00,3.00,2\n2026-11-08,PC08,Nova21,10:00,12:00,2.50,3.5\n2026-11-08,PC08,Kraken07,14:00,16:00,2.50,0\n2026-11-08,PC08,ShadowKai,16:00,17:00,2.50,0\n2026-11-08,PC08,Sombra88,17:00,18:00,3.00,3.5\n2026-11-08,PC08,Kira,18:00,21:00,3.00,2\n2026-11-08,PC08,Ghosty,21:00,22:00,3.00,3.5\n2026-11-08,PC09,Kraken07,14:00,16:00,2.50,0\n2026-11-08,PC09,Kraken07,16:00,18:00,2.50,2\n2026-11-08,PC09,PandaPro,18:00,20:00,3.00,2\n2026-11-08,PC09,BlazeR,20:00,21:00,3.00,0\n2026-11-08,PC10,ShadowKai,14:00,15:00,2.50,5\n2026-11-08,PC10,Ikari,17:00,18:00,3.00,0\n2026-11-08,PC10,TitanX,18:00,19:00,3.00,3.5\n2026-11-08,PC10,Raptor9,19:00,21:00,3.00,0\n2026-11-08,PC10,MikuGG,21:00,23:00,3.00,5\n";
+</script>
+<script src="logic.js"></script>
+<script>
+(function () {
+  const L = window.VanguardLogic;
+  const $ = id => document.getElementById(id);
+  const soles = n => "S/ " + n.toFixed(2);
+
+  function cfg() {
+    return { numPCs: +$("numPCs").value || 10, apertura: +$("apertura").value, cierre: +$("cierre").value,
+      umbrales: { pico: (+$("umbralPico").value) / 100, valle: (+$("umbralValle").value) / 100 }, pcsExtra: 2 };
+  }
+
+  function mensaje(txt, clase) { $("mensaje").textContent = txt; $("mensaje").className = clase || ""; }
+
+  function analizar() {
+    const c = cfg();
+    $("resultados").classList.add("oculto"); $("errores").classList.add("oculto");
+    if (!(c.umbrales.valle < c.umbrales.pico)) return mensaje("El umbral de valle debe ser menor que el de pico.", "error");
+    if (!(c.apertura >= 0 && c.cierre <= 24 && c.cierre > c.apertura)) return mensaje("Revisa el horario: la hora de cierre debe ser mayor que la de apertura (0 a 24).", "error");
+    const v = L.validar(L.parseCSV($("csv").value), c);
+    if (v.errorGeneral) return mensaje(v.errorGeneral, "error");
+    mostrarErrores(v.errores);
+    if (!v.validas.length) return mensaje("Ninguna fila es válida. Revisa la tabla de filas descartadas.", "error");
+    const r = L.analizar(v.validas, c);
+    mensaje(`Analizadas ${v.validas.length} sesiones de ${r.dias} día(s)` + (v.errores.length ? `; ${v.errores.length} fila(s) descartada(s).` : "."), v.errores.length ? "error" : "ok");
+    mostrar(r, c, L.recomendar(v.validas, r, c));
+  }
+  let ultimoResumen = "";
+
+  function mostrarErrores(errores) {
+    const tb = $("tablaErr").querySelector("tbody"); tb.innerHTML = "";
+    errores.forEach(e => { const tr = document.createElement("tr"); tr.innerHTML = `<td>${e.linea}</td><td></td>`; tr.children[1].textContent = e.motivo; tb.appendChild(tr); });
+    $("errores").classList.toggle("oculto", errores.length === 0);
+  }
+
+  function mostrar(r, c, rec) {
+    $("kpis").innerHTML = [
+      ["Ingresos totales", soles(r.ingresos)],
+      ["Horas vendidas", r.horasVendidas.toFixed(1) + " h"],
+      ["Ocupación promedio", (r.ocupacion * 100).toFixed(1) + " %"],
+      ["Ticket promedio", soles(r.ticketPromedio)]
+    ].map(([e, v]) => `<div class="kpi"><div class="e">${e}</div><div class="v">${v}</div></div>`).join("");
+    const tb = $("tablaPC").querySelector("tbody");
+    tb.innerHTML = r.porPC.map(p => `<tr><td>${p.pc}</td><td>${p.sesiones}</td><td>${p.horas.toFixed(1)}</td><td>${p.ingresos.toFixed(2)}</td></tr>`).join("");
+    dibujar(rec.horas, c.umbrales);
+    $("recs").innerHTML = ""; rec.recs.forEach(x => { const li = document.createElement("li"); li.className = x.tipo; li.textContent = x.texto; $("recs").appendChild(li); });
+    ultimoResumen = L.resumenCSV(rec.horas);
+    $("resultados").classList.remove("oculto");
+  }
+
+  const COLOR = { pico: "#c0392b", valle: "#2e86c1", normal: "#7f8c8d" };
+  function dibujar(datos, umbrales) {
+    const cv = $("grafico"), ctx = cv.getContext("2d");
+    const W = cv.width, H = cv.height, m = { l: 44, r: 10, t: 14, b: 30 };
+    ctx.clearRect(0, 0, W, H); ctx.font = "12px system-ui"; ctx.fillStyle = "#1d2733";
+    const ancho = (W - m.l - m.r) / datos.length, alto = H - m.t - m.b;
+    [0, 25, 50, 75, 100].forEach(p => {
+      const y = m.t + alto * (1 - p / 100);
+      ctx.strokeStyle = "#e3e7ee"; ctx.beginPath(); ctx.moveTo(m.l, y); ctx.lineTo(W - m.r, y); ctx.stroke();
+      ctx.fillText(p + "%", 6, y + 4);
+    });
+    [["pico", umbrales.pico], ["valle", umbrales.valle]].forEach(([t, u]) => {
+      const y = m.t + alto * (1 - u); ctx.setLineDash([5, 4]); ctx.strokeStyle = COLOR[t];
+      ctx.beginPath(); ctx.moveTo(m.l, y); ctx.lineTo(W - m.r, y); ctx.stroke(); ctx.setLineDash([]);
+    });
+    datos.forEach((d, i) => {
+      const h = alto * Math.min(1, d.ocupacion), x = m.l + i * ancho + 4;
+      ctx.fillStyle = COLOR[d.tipo] || "#1f4e79";
+      ctx.fillRect(x, m.t + alto - h, ancho - 8, h);
+      ctx.fillStyle = "#1d2733"; ctx.fillText(d.hora + "h", x + (ancho - 8) / 2 - 10, H - 10);
+    });
+  }
+
+  function leerArchivo(e) {
+    const f = e.target.files[0]; if (!f) return;
+    const r = new FileReader(); r.onload = () => { $("csv").value = r.result; mensaje(`Archivo "${f.name}" cargado. Pulsa Analizar.`, "ok"); }; r.readAsText(f);
+  }
+
+  const ERRORES = "fecha,pc,cliente,hora_inicio,hora_fin,tarifa_hora,extras\n2026-11-02,PC01,NeoFox,10:00,11:00,2.50,0\n2026-13-02,PC02,Kraken07,10:00,11:00,2.50,0\n2026-11-02,PC15,LunaPixel,12:00,13:00,2.50,0\n2026-11-02,PC03,ZeroByte,18:00,17:00,3.00,0\n2026-11-02,PC04,TitanX,25:00,26:00,3.00,0\n2026-11-02,PC05,Nova21,19:00,20:00,abc,0\n2026-11-02,PC06,ShadowKai,19:00,20:00,-3,0\n2026-11-02,PC07,Raptor9,20:00,21:00,3.00,\n";
+  $("btnEjemplo").onclick = () => { $("csv").value = window.VANGUARD_EJEMPLO || ""; mensaje("Ejemplo cargado (7 días, 10 PCs). Pulsa Analizar.", "ok"); };
+  $("btnErrores").onclick = () => { $("csv").value = ERRORES; mensaje("Ejemplo con errores cargado. Pulsa Analizar.", "ok"); };
+  $("btnLimpiar").onclick = () => { $("csv").value = ""; mensaje(""); $("resultados").classList.add("oculto"); $("errores").classList.add("oculto"); };
+  $("archivo").onchange = leerArchivo;
+  $("btnAnalizar").onclick = analizar;
+  $("btnDescargar").onclick = () => {
+    if (!ultimoResumen) return;
+    $("resumenCSV").textContent = ultimoResumen; $("resumenCSV").classList.remove("oculto");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([ultimoResumen], { type: "text/csv" }));
+    a.download = "resumen_por_hora.csv"; a.click(); URL.revokeObjectURL(a.href);
+  };
+})();
+</script>
+</body>
+</html>
